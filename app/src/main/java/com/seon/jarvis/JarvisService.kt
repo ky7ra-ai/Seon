@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,9 +25,12 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * Layanan latar belakang (foreground service):
- * mendengarkan suara terus-menerus, dan kalau mendengar "jam berapa"
- * langsung menjawab dengan suara (Text-to-Speech).
+ * Layanan latar belakang (foreground service) dengan dua mode:
+ *
+ *  - SIAGA : hanya menunggu kata "Seon aktif". Tidak menjawab apa pun yang lain.
+ *  - AKTIF : menjawab "jam berapa" dengan suara, sampai kamu bilang "Seon off".
+ *
+ * Kalau headset Bluetooth (TWS) terhubung, mikrofon dan suara dialihkan ke sana.
  */
 class JarvisService : Service(), TextToSpeech.OnInitListener {
 
@@ -33,17 +38,40 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_START = "com.seon.jarvis.START"
         const val ACTION_STOP = "com.seon.jarvis.STOP"
 
+        const val PREFS = "seon"
+        const val PREF_USE_BT = "use_bt"
+
         private const val CHANNEL_ID = "seon_listening"
         private const val NOTIF_ID = 1
-        private const val UTTERANCE_ID = "seon_time"
+        private const val UTTERANCE_ID = "seon_say"
 
-        /** Dibaca oleh MainActivity untuk menampilkan status aktif/nonaktif. */
+        /** Dibaca MainActivity: apakah layanan sedang berjalan (siaga atau aktif). */
         @Volatile
         var running: Boolean = false
             private set
+
+        /** Dibaca MainActivity: true = mode AKTIF, false = mode SIAGA. */
+        @Volatile
+        var active: Boolean = false
+            private set
+
+        // Variasi hasil dengar untuk kata "Seon" (mesin suara sering menulisnya berbeda-beda).
+        private val NAME_VARIANTS = listOf(
+            "seon", "sion", "sean", "seyon", "siyon", "zeon", "ceon", "sieon", "shion", "scion", "seion"
+        )
+        private val SLEEP_WORDS = listOf(
+            "nonaktif", "tidakaktif", "matikan", "mati", "off", "of", "stop", "berhenti", "tidur", "diam"
+        )
+        private val WAKE_WORDS = listOf(
+            "aktifkan", "aktif", "active", "nyala", "hidup", "bangun", "on"
+        )
     }
 
+    private enum class Command { WAKE, SLEEP, NONE }
+
     private val handler = Handler(Looper.getMainLooper())
+    private val audio by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
+
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -51,6 +79,9 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private var destroyed = false
     private var handledThisRound = false
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private var btRouted = false
+    private val mutedStreams = mutableSetOf<Int>()
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -86,6 +117,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         }
 
         running = true
+        active = false // selalu mulai dari SIAGA
         startListening()
         return START_STICKY
     }
@@ -95,12 +127,15 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         destroyed = true
         running = false
+        active = false
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
         tts?.stop()
         tts?.shutdown()
         tts = null
+        unmuteBeep()
+        clearBluetoothRoute()
         wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }
@@ -139,7 +174,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private fun resumeListening() {
         handler.post {
             speaking = false
-            // Jeda sebentar supaya suara sisa TTS tidak ikut terdengar mikrofon.
+            // Jeda sebentar supaya sisa suara TTS tidak ikut terdengar mikrofon.
             scheduleRestart(600)
         }
     }
@@ -185,6 +220,12 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
+        // Kalau baru saja dialihkan ke TWS, beri waktu link Bluetooth tersambung dulu.
+        if (updateBluetoothRoute()) {
+            scheduleRestart(1500)
+            return
+        }
+
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
                 it.setRecognitionListener(listener)
@@ -196,10 +237,16 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            // Petunjuk untuk mesin suara (Android 13+): kata yang kemungkinan besar diucapkan.
+            putStringArrayListExtra(
+                "android.speech.extra.BIAS_STRINGS",
+                arrayListOf("Seon", "Seon aktif", "Seon off", "jam berapa")
+            )
         }
         try {
+            muteBeep()
             recognizer?.startListening(intent)
         } catch (e: Exception) {
             recognizer?.destroy()
@@ -216,24 +263,78 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
 
     private val restartRunnable = Runnable { startListening() }
 
-    /** @return true kalau perintah "jam berapa" terdeteksi dan sedang dijawab. */
+    // ---------------------------------------------------------------- perintah
+
+    /** @return true kalau ada perintah yang dikenali dan sedang ditanggapi. */
     private fun handleResults(bundle: Bundle?): Boolean {
         if (handledThisRound || speaking) return false
         val texts = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return false
 
-        if (texts.any { isAskingTime(it) }) {
-            handledThisRound = true
-            handler.removeCallbacks(restartRunnable)
-            recognizer?.cancel()
-            speak(timeSentence())
-            return true
+        val commands = texts.map { parseCommand(it) }
+
+        return when {
+            // "Seon off" -> kembali SIAGA (hanya kalau sedang AKTIF)
+            active && commands.contains(Command.SLEEP) -> {
+                respond { setActive(false); "Seon off." }
+                true
+            }
+            // "Seon aktif" -> mulai AKTIF (hanya kalau sedang SIAGA)
+            !active && commands.contains(Command.WAKE) -> {
+                respond { setActive(true); "Seon aktif. Silakan bertanya." }
+                true
+            }
+            // "Jam berapa" -> hanya dijawab saat AKTIF
+            active && texts.any { isAskingTime(it) } -> {
+                respond { timeSentence() }
+                true
+            }
+            else -> false
         }
-        return false
+    }
+
+    private inline fun respond(buildText: () -> String) {
+        handledThisRound = true
+        handler.removeCallbacks(restartRunnable)
+        recognizer?.cancel()
+        speak(buildText())
+    }
+
+    /**
+     * Mengenali "Seon aktif" / "Seon off" dengan toleran terhadap salah dengar,
+     * misalnya "Sion aktif", "Seon of", "Se on off".
+     */
+    private fun parseCommand(raw: String): Command {
+        val n = raw.lowercase(Locale.ROOT).filter { it.isLetter() }
+
+        var bestIndex = -1
+        var nameLen = 0
+        for (v in NAME_VARIANTS) {
+            val i = n.indexOf(v)
+            if (i >= 0 && (bestIndex < 0 || i < bestIndex)) {
+                bestIndex = i
+                nameLen = v.length
+            }
+        }
+        if (bestIndex < 0) return Command.NONE
+
+        val rest = n.substring(bestIndex + nameLen)
+        if (rest.isEmpty()) return Command.NONE
+
+        // Cek SLEEP dulu, karena "nonaktif" mengandung kata "aktif".
+        if (SLEEP_WORDS.any { rest.contains(it) }) return Command.SLEEP
+        if (WAKE_WORDS.any { rest.contains(it) }) return Command.WAKE
+        return Command.NONE
     }
 
     private fun isAskingTime(raw: String): Boolean {
         val t = raw.lowercase(Locale.ROOT)
         return t.contains("berapa") && (t.contains("jam") || t.contains("pukul"))
+    }
+
+    private fun setActive(value: Boolean) {
+        active = value
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+            .notify(NOTIF_ID, buildNotification())
     }
 
     // ---------------------------------------------------------------- jawaban
@@ -256,6 +357,116 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         } else {
             "Sekarang jam $hour12 lewat $minute menit, $period."
         }
+    }
+
+    // ---------------------------------------------------------------- bunyi bip
+
+    /**
+     * Meredam bunyi "bip" saat pengenal suara mulai mendengar.
+     * Hanya sebentar (1 detik) dan hanya untuk stream yang memang belum senyap,
+     * lalu dikembalikan lagi. Sifatnya usaha terbaik: tidak semua HP bisa diredam.
+     */
+    private fun muteBeep() {
+        for (stream in intArrayOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM)) {
+            try {
+                if (!audio.isStreamMute(stream)) {
+                    audio.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                    mutedStreams += stream
+                }
+            } catch (e: Exception) {
+                // Tidak diizinkan di HP ini (misalnya mode Jangan Ganggu) -> abaikan.
+            }
+        }
+        handler.removeCallbacks(unmuteRunnable)
+        handler.postDelayed(unmuteRunnable, 1000)
+    }
+
+    private val unmuteRunnable = Runnable { unmuteBeep() }
+
+    private fun unmuteBeep() {
+        for (stream in mutedStreams) {
+            try {
+                audio.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+            } catch (e: Exception) {
+                // abaikan
+            }
+        }
+        mutedStreams.clear()
+    }
+
+    // ---------------------------------------------------------------- TWS / Bluetooth
+
+    private fun useBluetoothPref(): Boolean =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_USE_BT, true)
+
+    /**
+     * Mengalihkan mikrofon + suara ke headset Bluetooth bila terhubung (dan saklar di aplikasi aktif);
+     * melepas pengalihan bila headset dicabut atau saklar dimatikan.
+     *
+     * @return true kalau pengalihan BARU saja dipasang (perlu jeda agar link tersambung).
+     */
+    @Suppress("DEPRECATION")
+    private fun updateBluetoothRoute(): Boolean {
+        if (!useBluetoothPref()) {
+            clearBluetoothRoute()
+            return false
+        }
+
+        val connected = isBluetoothHeadsetConnected()
+        if (!connected) {
+            clearBluetoothRoute()
+            return false
+        }
+        if (btRouted) return false
+
+        return try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val device = audio.availableCommunicationDevices.firstOrNull { isBluetoothVoice(it) }
+                    ?: return false
+                audio.mode = AudioManager.MODE_IN_COMMUNICATION
+                btRouted = audio.setCommunicationDevice(device)
+            } else {
+                audio.mode = AudioManager.MODE_IN_COMMUNICATION
+                audio.startBluetoothSco()
+                audio.isBluetoothScoOn = true
+                btRouted = true
+            }
+            btRouted
+        } catch (e: Exception) {
+            // Mis. izin Bluetooth belum diberikan -> tetap pakai mikrofon HP.
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun clearBluetoothRoute() {
+        if (!btRouted) return
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                audio.clearCommunicationDevice()
+            } else {
+                audio.isBluetoothScoOn = false
+                audio.stopBluetoothSco()
+            }
+            audio.mode = AudioManager.MODE_NORMAL
+        } catch (e: Exception) {
+            // abaikan
+        }
+        btRouted = false
+    }
+
+    private fun isBluetoothVoice(d: AudioDeviceInfo): Boolean =
+        d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= 31 && d.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+    private fun isBluetoothHeadsetConnected(): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 31) {
+            audio.availableCommunicationDevices.any { isBluetoothVoice(it) }
+        } else {
+            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBluetoothVoice(it) }
+        }
+    } catch (e: Exception) {
+        false
     }
 
     // ---------------------------------------------------------------- notifikasi
@@ -282,8 +493,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
 
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(R.string.notif_text))
+            .setContentTitle(getString(if (active) R.string.notif_title_active else R.string.notif_title_standby))
+            .setContentText(getString(if (active) R.string.notif_text_active else R.string.notif_text_standby))
             .setContentIntent(openApp)
             .setOngoing(true)
             .addAction(

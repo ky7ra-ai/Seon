@@ -1,14 +1,27 @@
 # Seon
 
-Asisten suara sederhana ala Jarvis untuk Android. Cukup ucapkan **"jam berapa?"**
-dan Seon akan menjawab waktu sekarang dengan suara. Berjalan di latar belakang.
+Asisten suara sederhana ala Jarvis untuk Android. Ucapkan **"Seon aktif"**, lalu tanyakan
+**"jam berapa?"**, dan Seon menjawab waktu sekarang dengan suara. Berjalan di latar belakang,
+dan bisa dipakai lewat mikrofon TWS.
+
+## Cara kerja
+
+Seon punya dua mode:
+
+| Mode | Yang dilakukan | Cara masuk |
+|------|----------------|------------|
+| **Siaga** | Hanya menunggu kata "Seon aktif". Tidak menjawab hal lain. | Saat layanan dimulai, atau ucapkan **"Seon off"** |
+| **Aktif** | Menjawab "jam berapa?" dengan suara. | Ucapkan **"Seon aktif"** |
+
+Seon membalas dengan suara setiap kali pindah mode ("Seon aktif. Silakan bertanya." / "Seon off.").
 
 ## Fitur
 
-- Mendengarkan lewat suara (bukan ketikan) dalam bahasa Indonesia
-- Menjawab dengan suara (Text-to-Speech), contoh: *"Sekarang jam 12 lewat 40 menit, siang."*
-- Berjalan di latar belakang sebagai foreground service (ada notifikasi tetap + tombol Berhenti)
-- Tombol **Optimasi baterai** agar aplikasi tidak dimatikan sistem saat di latar belakang
+- Perintah suara (bukan ketikan) dalam bahasa Indonesia
+- Menjawab dengan suara, contoh: *"Sekarang jam 12 lewat 40 menit, siang."*
+- Berjalan di latar belakang sebagai foreground service (notifikasi tetap + tombol Matikan)
+- Mikrofon dan suara dialihkan ke **TWS / headset Bluetooth** saat terhubung (saklar di aplikasi)
+- Tombol **Optimasi baterai** agar aplikasi tidak dimatikan sistem di latar belakang
 
 ## Install APK
 
@@ -19,18 +32,25 @@ Bisa juga ambil dari tab **Actions** → build terbaru → **Artifacts** → `Se
 
 ## Cara pakai
 
-1. Buka aplikasi **Seon**, tekan **Aktifkan**, izinkan mikrofon dan notifikasi.
+1. Buka aplikasi **Seon**, tekan **Mulai layanan**, izinkan mikrofon, notifikasi, dan Bluetooth.
 2. Tekan **Optimasi baterai** → pilih **Izinkan** supaya tidak dimatikan di latar belakang.
-3. Tutup aplikasi, lalu ucapkan: *"jam berapa?"*
+3. Tutup aplikasi, lalu ucapkan **"Seon aktif"**, kemudian **"jam berapa?"**.
+4. Ucapkan **"Seon off"** untuk kembali siaga. Ucapkan **"Seon aktif"** lagi kapan saja.
 
-Untuk berhenti: tekan **Matikan** di aplikasi atau **Berhenti** di notifikasi.
+Untuk mematikan layanan sepenuhnya: tekan **Matikan layanan** di aplikasi atau **Matikan** di notifikasi.
 
 ## Catatan
 
 - Butuh Android 8.0+ dan aplikasi **Google** (pengenal suara) terpasang.
-- Aktifkan layanan dari dalam aplikasi (Android mewajibkan mikrofon latar belakang dimulai saat aplikasi terbuka).
-- Beberapa HP membunyikan "bip" kecil tiap pengenal suara mulai mendengar; ini perilaku sistem.
-- Di HP tertentu (Xiaomi, Oppo, Vivo, Samsung) mungkin perlu juga mengaktifkan **Autostart** / **Tanpa batasan** di pengaturan baterai bawaan.
+- Mode siaga tetap mendengarkan (itu satu-satunya cara Android bisa mendengar "Seon aktif"),
+  tapi tidak menjawab apa pun sampai kamu mengaktifkannya. Kalau mau benar-benar berhenti, matikan layanannya.
+- Mesin suara kadang salah dengar nama "Seon" (misalnya "Sion"); variasi umum sudah ditangani.
+- **TWS:** untuk memakai mic TWS, Android harus mengalihkan headset ke mode panggilan (kualitas suara
+  lebih rendah selama Seon berjalan dan musik bisa terasa teredam). Matikan saklar "Pakai mikrofon TWS"
+  kalau tidak mau.
+- Bunyi "bip" saat mulai mendengar diredam semampunya; di sebagian HP bunyinya tetap terdengar.
+- Di HP tertentu (Xiaomi, Oppo, Vivo, Samsung) mungkin perlu juga mengaktifkan **Autostart** /
+  **Tanpa batasan** di pengaturan baterai bawaan.
 
 ## Build sendiri
 

@@ -55,9 +55,20 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="20dp"
         android:gravity="center"
+        android:lineSpacingExtra="4dp"
         android:text="@string/hint"
         android:textColor="@color/text_dim"
         android:textSize="14sp" />
+
+    <Switch
+        android:id="@+id/switchBt"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:checked="true"
+        android:text="@string/switch_bt"
+        android:textColor="@color/text_main"
+        android:textSize="15sp" />
 
     <View
         android:layout_width="0dp"

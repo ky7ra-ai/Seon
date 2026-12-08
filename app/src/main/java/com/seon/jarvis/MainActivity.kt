@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.widget.Button
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -23,8 +24,17 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var btnToggle: Button
+    private lateinit var switchBt: Switch
     private lateinit var batteryStatus: TextView
     private lateinit var btnBattery: Button
+
+    /** Memperbarui tampilan tiap detik selama layar terbuka (status siaga/aktif bisa berubah lewat suara). */
+    private val ticker = object : Runnable {
+        override fun run() {
+            refreshUi()
+            status.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,6 +42,7 @@ class MainActivity : Activity() {
 
         status = findViewById(R.id.status)
         btnToggle = findViewById(R.id.btnToggle)
+        switchBt = findViewById(R.id.switchBt)
         batteryStatus = findViewById(R.id.batteryStatus)
         btnBattery = findViewById(R.id.btnBattery)
 
@@ -39,11 +50,22 @@ class MainActivity : Activity() {
             if (JarvisService.running) stopAssistant() else startAssistant()
         }
         btnBattery.setOnClickListener { openBatteryOptimization() }
+
+        val prefs = getSharedPreferences(JarvisService.PREFS, Context.MODE_PRIVATE)
+        switchBt.isChecked = prefs.getBoolean(JarvisService.PREF_USE_BT, true)
+        switchBt.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(JarvisService.PREF_USE_BT, checked).apply()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        refreshUi()
+        status.post(ticker)
+    }
+
+    override fun onPause() {
+        status.removeCallbacks(ticker)
+        super.onPause()
     }
 
     // ---------------------------------------------------------------- start / stop
@@ -63,6 +85,11 @@ class MainActivity : Activity() {
         ) {
             needed += Manifest.permission.POST_NOTIFICATIONS
         }
+        if (Build.VERSION.SDK_INT >= 31 &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.BLUETOOTH_CONNECT
+        }
 
         if (needed.isNotEmpty()) {
             requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
@@ -79,7 +106,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_PERMISSIONS) return
 
-        // Mikrofon wajib; notifikasi boleh ditolak (layanan tetap jalan).
+        // Mikrofon wajib; notifikasi dan Bluetooth boleh ditolak (layanan tetap jalan di mikrofon HP).
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             launchService()
         } else {
@@ -90,7 +117,7 @@ class MainActivity : Activity() {
     private fun launchService() {
         val intent = Intent(this, JarvisService::class.java).setAction(JarvisService.ACTION_START)
         startForegroundService(intent)
-        // Beri waktu layanan menyala sebelum UI diperbarui.
+        // Beri waktu layanan menyala; ticker akan memperbarui tampilan.
         btnToggle.postDelayed({ refreshUi() }, 600)
     }
 
@@ -130,12 +157,19 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- UI
 
     private fun refreshUi() {
-        if (JarvisService.running) {
-            status.setText(R.string.status_on)
-            btnToggle.setText(R.string.btn_stop)
-        } else {
-            status.setText(R.string.status_off)
-            btnToggle.setText(R.string.btn_start)
+        when {
+            !JarvisService.running -> {
+                status.setText(R.string.status_off)
+                btnToggle.setText(R.string.btn_start)
+            }
+            JarvisService.active -> {
+                status.setText(R.string.status_active)
+                btnToggle.setText(R.string.btn_stop)
+            }
+            else -> {
+                status.setText(R.string.status_standby)
+                btnToggle.setText(R.string.btn_stop)
+            }
         }
         batteryStatus.setText(
             if (isIgnoringBatteryOptimizations()) R.string.battery_ok else R.string.battery_not_ok
