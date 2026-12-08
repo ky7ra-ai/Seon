@@ -1,0 +1,144 @@
+package com.seon.jarvis
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.speech.SpeechRecognizer
+import android.widget.Button
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+
+    private companion object {
+        const val REQ_PERMISSIONS = 100
+    }
+
+    private lateinit var status: TextView
+    private lateinit var btnToggle: Button
+    private lateinit var batteryStatus: TextView
+    private lateinit var btnBattery: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        status = findViewById(R.id.status)
+        btnToggle = findViewById(R.id.btnToggle)
+        batteryStatus = findViewById(R.id.batteryStatus)
+        btnBattery = findViewById(R.id.btnBattery)
+
+        btnToggle.setOnClickListener {
+            if (JarvisService.running) stopAssistant() else startAssistant()
+        }
+        btnBattery.setOnClickListener { openBatteryOptimization() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUi()
+    }
+
+    // ---------------------------------------------------------------- start / stop
+
+    private fun startAssistant() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, R.string.toast_no_recognizer, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val needed = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed += Manifest.permission.RECORD_AUDIO
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
+
+        if (needed.isNotEmpty()) {
+            requestPermissions(needed.toTypedArray(), REQ_PERMISSIONS)
+        } else {
+            launchService()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_PERMISSIONS) return
+
+        // Mikrofon wajib; notifikasi boleh ditolak (layanan tetap jalan).
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            launchService()
+        } else {
+            Toast.makeText(this, R.string.toast_no_permission, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun launchService() {
+        val intent = Intent(this, JarvisService::class.java).setAction(JarvisService.ACTION_START)
+        startForegroundService(intent)
+        // Beri waktu layanan menyala sebelum UI diperbarui.
+        btnToggle.postDelayed({ refreshUi() }, 600)
+    }
+
+    private fun stopAssistant() {
+        startService(Intent(this, JarvisService::class.java).setAction(JarvisService.ACTION_STOP))
+        btnToggle.postDelayed({ refreshUi() }, 400)
+    }
+
+    // ---------------------------------------------------------------- optimasi baterai
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun openBatteryOptimization() {
+        if (isIgnoringBatteryOptimizations()) {
+            Toast.makeText(this, R.string.battery_ok, Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            // Dialog langsung "Izinkan aplikasi ini berjalan tanpa dibatasi baterai?"
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            try {
+                // Cadangan: daftar semua aplikasi di pengaturan optimasi baterai.
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e2: Exception) {
+                Toast.makeText(this, R.string.toast_battery_open_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- UI
+
+    private fun refreshUi() {
+        if (JarvisService.running) {
+            status.setText(R.string.status_on)
+            btnToggle.setText(R.string.btn_stop)
+        } else {
+            status.setText(R.string.status_off)
+            btnToggle.setText(R.string.btn_start)
+        }
+        batteryStatus.setText(
+            if (isIgnoringBatteryOptimizations()) R.string.battery_ok else R.string.battery_not_ok
+        )
+    }
+}

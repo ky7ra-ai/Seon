@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Seon</string>
+    <string name="title">SEON</string>
+    <string name="subtitle">Asisten suara sederhana</string>
+    <string name="hint">Setelah diaktifkan, cukup ucapkan:\n“Jam berapa?”</string>
+    <string name="status_on">● Aktif — sedang mendengarkan</string>
+    <string name="status_off">○ Nonaktif</string>
+    <string name="btn_start">Aktifkan</string>
+    <string name="btn_stop">Matikan</string>
+    <string name="btn_battery">Optimasi baterai</string>
+    <string name="battery_ok">Baterai: sudah dikecualikan dari penghematan ✓</string>
+    <string name="battery_not_ok">Baterai: belum dikecualikan — aplikasi bisa dimatikan sistem saat di latar belakang</string>
+    <string name="toast_no_recognizer">Layanan pengenal suara tidak ditemukan. Pastikan aplikasi Google terpasang.</string>
+    <string name="toast_no_permission">Izin mikrofon diperlukan agar bisa mendengar suaramu.</string>
+    <string name="toast_battery_open_failed">Tidak bisa membuka pengaturan baterai di perangkat ini.</string>
+    <string name="notif_channel">Asisten Seon</string>
+    <string name="notif_title">Seon sedang mendengarkan</string>
+    <string name="notif_text">Tanyakan “jam berapa?”</string>
+    <string name="notif_stop">Berhenti</string>
+</resources>
